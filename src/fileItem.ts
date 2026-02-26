@@ -105,16 +105,34 @@ if (this._year !== currentYear) {
         const month = parseInt(monthStr);
         const dayStr = line.substring(43, 43 + 2);
         const day = parseInt(dayStr);
-        const hourStr = line.substring(46, 46 + 2);
-        const hour = parseInt(hourStr);
-        const minStr = line.substring(49, 49 + 2);
-        const min = parseInt(minStr);
         const modeStr = line.substring(2, 2 + 10);
         const isDirectory = (modeStr.substring(0, 1) === "d");
         const isFile = (modeStr.substring(0, 1) === "-");
         const isSelected = (line.substring(0, 1) === "*");
 
-        if (isNaN(size) || isNaN(month) || isNaN(day) || isNaN(hour) || isNaN(min)) {
+        let hour = 0;
+        let min = 0;
+        let year: number;
+
+        if (line.length > 48 && line[48] === ':') {
+            // 時刻表示フォーマット（現在年のファイル）: "HH:MM" at pos 46–50
+            const hourStr = line.substring(46, 48);
+            const minStr = line.substring(49, 51);
+            hour = parseInt(hourStr);
+            min = parseInt(minStr);
+            year = new Date().getFullYear();
+        } else {
+            // 年表示フォーマット（過去年のファイル）: " YYYY" at pos 46–50
+            // Note: substring(46, 51) may include a leading space (e.g. " 2023"),
+            // but parseInt ignores leading whitespace, so trim() + parseInt is safe.
+            const yearStr = line.substring(46, 51).trim();
+            year = parseInt(yearStr);
+            if (isNaN(year)) {
+                year = new Date().getFullYear(); // フォールバック
+            }
+        }
+
+        if (isNaN(size) || isNaN(month) || isNaN(day) || isNaN(hour) || isNaN(min) || isNaN(year)) {
             throw new Error(`Failed to parse numeric values from line: ${line}`);
         }
 
@@ -132,7 +150,7 @@ if (this._year !== currentYear) {
             hour,
             min,
             modeStr,
-            1970,
+            year,
             isSelected);
     }
 
