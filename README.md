@@ -10,9 +10,9 @@ This is a fork of the original [vscode-dired](https://github.com/shirou/vscode-d
 
 - Keyboard-driven file management.
 - Open files or directories.
-- When opening a directory, the cursor is restored to the previous position if it is within the valid range; otherwise, it moves to the first line.
+- Refresh, sorting and directory navigation restore the cursor by filename. If the entry is missing, the cursor returns to the header.
 - Create, rename, copy, move, and delete files and directories.
-- Mark multiple items for batch operations (rename/move, copy, delete).
+- Mark multiple items for batch operations (rename/move, copy, delete). Marks are kept per directory during the session. Entries that disappear or are hidden lose their marks.
 - Toggle visibility of dotfiles.
 - Optional Quick Pick based input with path completion for commands like open, rename, and copy.
 
@@ -30,6 +30,10 @@ Configure these settings in your VS Code `settings.json`:
 Default keybindings (when the dired buffer is focused):
 
 - `ctrl+x f`: Open dired. Prompts for a directory or file path.
+- `n` / `p`: Move down or up one line.
+- `t`: Invert marks on all visible entries except `.` and `..`.
+- `o`: Open the file or directory under the cursor in the adjacent editor group and focus it.
+- `ctrl+enter`: Preview the file or directory in the adjacent editor group while keeping focus in Dired.
 - `enter`: Open the file or directory under the cursor.
 - `.` : Toggle visibility of dotfiles (files starting with '.').
 - `s`: Toggle sort method in dired view.
@@ -38,7 +42,7 @@ Default keybindings (when the dired buffer is focused):
 - `shift+r` (`R`): Rename the item under the cursor or move selected items to a new directory. Uses Quick Pick input if enabled.
 - `shift+c` (`C`): Copy the item under the cursor or copy selected items to a new directory. Uses Quick Pick input if enabled.
 - `shift+d` (`D`): Delete the item under the cursor or delete selected items (with confirmation).
-- `shift+b` (`B`): Go to the parent directory.
+- `shift+b` (`B`) or `shift+6` (`^` on US keyboards): Go to the parent directory.
 - `m`: Mark (select) the item under the cursor.
 - `u`: Unmark (unselect) the item under the cursor.
 - `shift+u` (`U`): Unmark (unselect) all marked items.

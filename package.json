@@ -2,7 +2,7 @@
   "name": "vscode-dired-fork",
   "displayName": "vscode-dired-fork",
   "description": "Forked dired(File Manager) for VSCode, like Emacs",
-  "version": "0.1.7",
+  "version": "0.2.3",
   "publisher": "crimair",
   "license": "Apache-2.0",
   "repository": {
@@ -29,6 +29,30 @@
   "contributes": {
     "commands": [
       {
+        "command": "extension.dired.nextLine",
+        "title": "Dired: Next Line"
+      },
+      {
+        "command": "extension.dired.previousLine",
+        "title": "Dired: Previous Line"
+      },
+      {
+        "command": "extension.dired.invertMarks",
+        "title": "Dired: Invert Marks"
+      },
+      {
+        "command": "extension.dired.openBeside",
+        "title": "Dired: Open Beside"
+      },
+      {
+        "command": "extension.dired.previewBeside",
+        "title": "Dired: Preview Beside"
+      },
+      {
+        "command": "extension.dired.goUpDir",
+        "title": "Dired: Go to Parent Directory"
+      },
+      {
         "command": "extension.dired.open",
         "title": "Open dired buffer"
       },
@@ -46,6 +70,36 @@
       }
     ],
     "keybindings": [
+      {
+        "key": "n",
+        "command": "extension.dired.nextLine",
+        "when": "dired.open && editorLangId == dired && editorTextFocus && !findWidgetVisible && !inQuickOpen && !(vim.mode == 'CommandlineInProgress') && !(vim.mode == 'SearchInProgressMode')"
+      },
+      {
+        "key": "p",
+        "command": "extension.dired.previousLine",
+        "when": "dired.open && editorLangId == dired && editorTextFocus && !findWidgetVisible && !inQuickOpen && !(vim.mode == 'CommandlineInProgress') && !(vim.mode == 'SearchInProgressMode')"
+      },
+      {
+        "key": "t",
+        "command": "extension.dired.invertMarks",
+        "when": "dired.open && editorLangId == dired && editorTextFocus && !findWidgetVisible && !inQuickOpen && !(vim.mode == 'CommandlineInProgress') && !(vim.mode == 'SearchInProgressMode')"
+      },
+      {
+        "key": "o",
+        "command": "extension.dired.openBeside",
+        "when": "dired.open && editorLangId == dired && editorTextFocus && !findWidgetVisible && !inQuickOpen && !(vim.mode == 'CommandlineInProgress') && !(vim.mode == 'SearchInProgressMode')"
+      },
+      {
+        "key": "ctrl+enter",
+        "command": "extension.dired.previewBeside",
+        "when": "resourceScheme == dired && editorTextFocus && !findWidgetVisible && !inQuickOpen && !(vim.mode == 'CommandlineInProgress') && !(vim.mode == 'SearchInProgressMode')"
+      },
+      {
+        "key": "shift+6",
+        "command": "extension.dired.goUpDir",
+        "when": "dired.open && editorLangId == dired && editorTextFocus && !findWidgetVisible && !inQuickOpen && !(vim.mode == 'CommandlineInProgress') && !(vim.mode == 'SearchInProgressMode')"
+      },
       {
         "key": "s",
         "command": "extension.dired.toggleSort",

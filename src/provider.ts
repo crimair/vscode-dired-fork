@@ -17,10 +17,9 @@ export function resolveOperationItems(dir: string, lines: string[], cursor: numb
 }
 
 export default class DiredProvider implements vscode.TextDocumentContentProvider {
-    // ディレクトリごとのカーソル位置保存用
-    private _cursorPositions: { [dir: string]: number } = {};
+    private readonly cursorNames = new Map<string, string>();
+    private readonly marks = new Map<string, Set<string>>();
 
-    // ディレクトリごとのカーソル位置保存用
     static scheme = 'dired'; // ex: dired://<directory>
 
     private _onDidChange = new vscode.EventEmitter<vscode.Uri>();
@@ -42,20 +41,7 @@ export default class DiredProvider implements vscode.TextDocumentContentProvider
             }
         }));
         this.subscriptions.push(vscode.window.onDidChangeTextEditorSelection(e => {
-            const editor = e.textEditor;
-            const doc = editor.document;
-            if (doc && doc.uri.scheme === DiredProvider.scheme) {
-                const dirLine = doc.lineAt(0).text;
-                const match = dirLine.match(/^(.+): \(Sort: [^)]+\)$/);
-                if (match) {
-                    const dir = match[1];
-                    const line = editor.selection.active.line;
-                    // 0行目（ヘッダ）は除外
-                    if (line > 0) {
-                        this._cursorPositions[dir] = line;
-                    }
-                }
-            }
+            this.rememberCursor(e.textEditor);
         }));
     }
 
@@ -92,27 +78,109 @@ export default class DiredProvider implements vscode.TextDocumentContentProvider
         return this.reload();
     }
 
-    enter() {
-        const f = this.getFile();
-        if (!f) {
+    async enter(mode: 'active' | 'beside' | 'preview' = 'active'): Promise<void> {
+        const file = this.getFile();
+        const uri = file?.uri;
+        if (!file || !uri) {
             return;
         }
-        const uri = f.uri;
-        if (!uri) {
+        const options: vscode.TextDocumentShowOptions = {
+            viewColumn: mode === 'active' ? vscode.ViewColumn.Active : vscode.ViewColumn.Beside,
+            preserveFocus: mode === 'preview',
+            preview: mode === 'preview' || uri.scheme === DiredProvider.scheme
+        };
+        if (uri.scheme === DiredProvider.scheme) {
+            await this.openDir(file.path, options);
+        } else {
+            await this.showFile(uri, options);
+        }
+    }
+
+    private rememberCursor(editor: vscode.TextEditor): string | undefined {
+        const doc = editor.document;
+        const line = editor.selection.active.line;
+        if (doc.uri.scheme !== DiredProvider.scheme || line >= doc.lineCount) {
             return;
         }
-        if (uri.scheme !== DiredProvider.scheme) {
-            this.showFile(uri);
+        const key = doc.uri.toString();
+        if (!line) {
+            this.cursorNames.delete(key);
             return;
         }
-        return this.openDir(f.path);
+        const name = FileItem.parseLine('', doc.lineAt(line).text).fileName;
+        this.cursorNames.set(key, name);
+        return name;
+    }
+
+    private setCursor(editor: vscode.TextEditor, line: number): void {
+        const pos = new vscode.Position(line, 0);
+        editor.selection = new vscode.Selection(pos, pos);
+        editor.revealRange(new vscode.Range(pos, pos));
+    }
+
+    moveLine(delta: 1 | -1): void {
+        const editor = vscode.window.activeTextEditor;
+        if (editor && this.dirname) {
+            const line = editor.selection.active.line + delta;
+            this.setCursor(editor, Math.max(0, Math.min(line, editor.document.lineCount - 1)));
+        }
+    }
+
+    private restoreCursor(editor: vscode.TextEditor, name?: string): void {
+        const doc = editor.document;
+        if (name) {
+            for (let i = 1; i < doc.lineCount; i++) {
+                if (FileItem.parseLine('', doc.lineAt(i).text).fileName === name) {
+                    this.setCursor(editor, i);
+                    return;
+                }
+            }
+        }
+        this.setCursor(editor, 0);
+    }
+
+    // VS Code applies virtual document changes asynchronously, even after fire() returns.
+    private async publish(doc: vscode.TextDocument): Promise<void> {
+        const key = doc.uri.toString();
+        const lines = this.buffers.get(key);
+        if (!lines || doc.getText() === lines.join(doc.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n')) {
+            return;
+        }
+        await new Promise<void>(resolve => {
+            const finish = () => {
+                clearTimeout(timer);
+                change.dispose();
+                close.dispose();
+                resolve();
+            };
+            const change = vscode.workspace.onDidChangeTextDocument(event => {
+                if (event.document === doc && event.contentChanges.length) {
+                    finish();
+                }
+            });
+            const close = vscode.workspace.onDidCloseTextDocument(closed => {
+                if (closed === doc) {
+                    finish();
+                }
+            });
+            const timer = setTimeout(finish, 3000);
+            this._onDidChange.fire(doc.uri);
+        });
     }
 
     async reload(): Promise<void> {
         const dir = this.dirname;
-        const uri = vscode.window.activeTextEditor?.document.uri;
-        if (dir && uri?.scheme === DiredProvider.scheme && await this.createBuffer(dir, uri)) {
-            this._onDidChange.fire(uri);
+        const editor = vscode.window.activeTextEditor;
+        if (!dir || !editor) {
+            return;
+        }
+        const name = this.rememberCursor(editor);
+        if (!await this.createBuffer(dir, editor.document.uri)) {
+            return;
+        }
+        await this.publish(editor.document);
+        if (editor === vscode.window.activeTextEditor) {
+            this.restoreCursor(editor, name);
         }
     }
 
@@ -249,48 +317,39 @@ export default class DiredProvider implements vscode.TextDocumentContentProvider
         }
     }
 
-    select() {
-        this.selectFiles(true);
-    }
-
-    unselect() {
-        this.selectFiles(false);
-    }
-
-    unselectAll() {
-        if (!this.dirname) {
+    async updateMarks(action: 'select' | 'unselect' | 'clear' | 'invert'): Promise<void> {
+        const editor = vscode.window.activeTextEditor;
+        const dir = this.dirname;
+        if (!editor || !dir) {
             return;
         }
-        const at = vscode.window.activeTextEditor;
-        if (!at) {
-            return;
-        }
-        const doc = at.document;
-        if (!doc || doc.uri.scheme !== DiredProvider.scheme) {
-            return;
-        }
-
-        const buffers = doc.getText().split(/\r?\n/);
-        let changed = false;
-        for (let i = 1; i < buffers.length; i++) { // Start from 1 to skip header
-            try {
-                const f = FileItem.parseLine(this.dirname, buffers[i]);
-                if (f.isSelected) {
-                    f.select(false);
-                    buffers[i] = f.line();
-                    changed = true;
-                }
-            } catch (e) {
-                // Ignore lines that cannot be parsed
-                console.warn(`Could not parse line ${i} for unselectAll: ${buffers[i]}`, e);
+        const doc = editor.document;
+        const key = doc.uri.toString();
+        const lines = (this.buffers.get(key) ?? doc.getText().split(/\r?\n/)).slice();
+        const selected = new Set<string>();
+        const selection = editor.selection;
+        const all = action === 'clear' || action === 'invert' || (selection.isEmpty && !selection.active.line);
+        const start = all ? 1 : Math.max(1, selection.start.line);
+        const end = all ? lines.length : selection.end.line + (selection.isEmpty ? 1 : 0);
+        for (let i = 1; i < lines.length; i++) {
+            const file = FileItem.parseLine(dir, lines[i]);
+            if (file.isNavigationEntry) {
+                continue;
+            }
+            if (i >= start && i < end) {
+                file.select(action === 'invert' ? !file.isSelected : action === 'select');
+                lines[i] = file.line();
+            }
+            if (file.isSelected) {
+                selected.add(file.fileName);
             }
         }
-
-        if (changed) {
-            const uri = doc.uri;
-            this.buffers.set(uri.toString(), buffers);
-            this._onDidChange.fire(uri);
+        this.marks.set(key, selected);
+        this.buffers.set(key, lines);
+        if (!all && selection.isEmpty) {
+            this.moveLine(1);
         }
+        await this.publish(doc);
     }
 
     goUpDir() {
@@ -301,31 +360,30 @@ export default class DiredProvider implements vscode.TextDocumentContentProvider
         return this.openDir(p);
     }
 
-    async openDir(dir: string): Promise<void> {
+    async openDir(dir: string, options: vscode.TextDocumentShowOptions = {}): Promise<void> {
+        const current = vscode.window.activeTextEditor;
+        if (current) {
+            this.rememberCursor(current);
+        }
         const uri = new FileItem(dir, '', null, true).uri;
         const navigation = ++this.navigation;
         if (!uri || !await this.createBuffer(dir, uri, navigation)) {
             return;
         }
+        const name = this.cursorNames.get(uri.toString());
         const doc = await vscode.workspace.openTextDocument(uri);
+        await this.publish(doc);
         if (navigation !== this.navigation) {
             return;
         }
-        this._onDidChange.fire(uri);
-        const editor = await vscode.window.showTextDocument(doc, this.getTextDocumentShowOptions(true));
-        const saved = this._cursorPositions[dir];
-        const line = saved > 0 && saved < doc.lineCount ? saved : 0;
-        editor.selection = new vscode.Selection(line, 0, line, 0);
-        editor.revealRange(new vscode.Range(line, 0, line, 0));
+        const editor = await vscode.window.showTextDocument(doc, { preview: true, ...options });
+        this.restoreCursor(editor, name);
         await vscode.languages.setTextDocumentLanguage(doc, 'dired');
     }
 
-    showFile(uri: vscode.Uri) {
-        vscode.workspace.openTextDocument(uri).then(doc => {
-            vscode.window.showTextDocument(doc, this.getTextDocumentShowOptions(false));
-        });
-        // TODO: show warning when open file failed
-        // vscode.window.showErrorMessage(`Could not open file ${uri.fsPath}: ${err}`);
+    async showFile(uri: vscode.Uri, options: vscode.TextDocumentShowOptions = {}): Promise<void> {
+        const doc = await vscode.workspace.openTextDocument(uri);
+        await vscode.window.showTextDocument(doc, { preview: false, ...options });
     }
 
     provideTextDocumentContent(uri: vscode.Uri): string {
@@ -340,6 +398,18 @@ export default class DiredProvider implements vscode.TextDocumentContentProvider
             const files = await this.readDir(dirname);
             if (this.requests.get(key) !== request || (navigation !== undefined && navigation !== this.navigation)) {
                 return false;
+            }
+            // Drop missing and hidden entries so they cannot silently become targets later.
+            const marked = this.marks.get(key);
+            if (marked) {
+                const visible = new Set<string>();
+                for (const file of files) {
+                    if (!file.isNavigationEntry && marked.has(file.fileName)) {
+                        file.select(true);
+                        visible.add(file.fileName);
+                    }
+                }
+                this.marks.set(key, visible);
             }
             const header = `${dirname}: (Sort: ${SortOrder[this._sortOrder]})`;
             this.buffers.set(key, [header, ...files.map(file => file.line())]);
@@ -428,61 +498,5 @@ export default class DiredProvider implements vscode.TextDocumentContentProvider
             return FileItem.parseLine(this.dirname, lineText.text);
         }
         return null;
-    }
-
-    private selectFiles(value: boolean) {
-        if (!this.dirname) {
-            return;
-        }
-        const at = vscode.window.activeTextEditor;
-        if (!at) {
-            return;
-        }
-        const doc = at.document;
-        if (doc.uri.scheme !== DiredProvider.scheme) {
-            return;
-        }
-        const buffers: string[] = [];
-        for (let i = 0; i < doc.lineCount; i++) {
-            buffers.push(doc.lineAt(i).text);
-        }
-
-        let start = 0;
-        let end = 0;
-
-        if (at.selection.isEmpty) {
-            const cursor = at.selection.active;
-            if (cursor.line === 0) { // Select all
-                start = 1;
-                end = doc.lineCount;
-            } else {
-                start = cursor.line;
-                end = cursor.line + 1;
-                vscode.commands.executeCommand("cursorMove", { to: "down", by: "line" });
-            }
-        } else {
-            start = Math.max(1, at.selection.start.line);
-            end = at.selection.end.line;
-        }
-
-        for (let i = start; i < end; i++) {
-            const f = FileItem.parseLine(this.dirname, buffers[i]);
-            if (value && f.isNavigationEntry) {
-                continue;
-            }
-            f.select(value);
-            buffers[i] = f.line();
-        }
-        const uri = doc.uri;
-        this.buffers.set(uri.toString(), buffers);
-        this._onDidChange.fire(uri);
-    }
-
-    private getTextDocumentShowOptions(fixed_window: boolean): vscode.TextDocumentShowOptions {
-        const opts: vscode.TextDocumentShowOptions = {
-            preview: fixed_window,
-            viewColumn: vscode.ViewColumn.Active
-        };
-        return opts;
     }
 }

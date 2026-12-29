@@ -82,19 +82,128 @@ suite('Dired in VS Code', () => {
         await command('toggleDotFiles', /^(?![\s\S]* \.hidden(?:\r?\n|$))/);
         await command('toggleDotFiles', / \.hidden$/m);
         await command('toggleSort', /\(Sort: Mtime\)/);
+        for (const order of ['Ext', 'Size', 'Alphabetical']) {
+            await command('toggleSort', new RegExp('Sort: ' + order));
+        }
+    });
+
+    const execute = (name: string) => vscode.commands.executeCommand('extension.dired.' + name);
+    const marked = () => editor.document.getText().split(/\r?\n/)
+        .filter(line => line.startsWith('*')).map(line => FileItem.parseLine(dir, line).fileName);
+    const current = () => FileItem.parseLine(dir, editor.document.lineAt(editor.selection.active.line).text).fileName;
+
+    test('Refresh and sort follow names when rows move', async () => {
+        selectRow('alpha');
+        await execute('select');
+        selectRow('beta');
+        await fs.writeFile(path.join(dir, 'aaa'), '');
+        const future = new Date(Date.now() + 60000);
+        await fs.utimes(path.join(dir, 'beta'), future, future);
+        await execute('refresh');
+        assert.strictEqual(current(), 'beta');
+        assert.deepStrictEqual(marked(), ['alpha']);
+        const beforeSort = editor.selection.active.line;
+        await execute('toggleSort');
+        assert.notStrictEqual(editor.selection.active.line, beforeSort);
+        assert.strictEqual(current(), 'beta');
+        assert.deepStrictEqual(marked(), ['alpha']);
+        for (let i = 0; i < 3; i++) {
+            await execute('toggleSort');
+        }
+        await fs.unlink(path.join(dir, 'alpha'));
+        await execute('refresh');
+        assert.deepStrictEqual(marked(), []);
+        await fs.writeFile(path.join(dir, 'alpha'), '');
+        await execute('refresh');
+        assert.deepStrictEqual(marked(), []);
+    });
+
+    test('Invert excludes navigation entries and drops hidden marks', async () => {
+        selectRow('alpha');
+        await execute('select');
+        await execute('invertMarks');
+        assert.deepStrictEqual(marked().sort(), ['.hidden', 'beta']);
+        await execute('toggleDotFiles');
+        assert.deepStrictEqual(marked(), ['beta']);
+        await execute('toggleDotFiles');
+        assert.deepStrictEqual(marked(), ['beta']);
+        await execute('invertMarks');
+        assert.deepStrictEqual(marked().sort(), ['.hidden', 'alpha']);
+    });
+
+    test('Line movement stops at the first and last lines', async () => {
+        await execute('previousLine');
+        assert.strictEqual(editor.selection.active.line, 0);
+        await execute('nextLine');
+        assert.strictEqual(current(), '.');
+        selectRow('beta');
+        await execute('nextLine');
+        assert.strictEqual(current(), 'beta');
+        await execute('previousLine');
+        assert.strictEqual(current(), 'alpha');
+    });
+
+    test('Preview beside keeps focus and reuses the adjacent group', async () => {
+        await fs.mkdir(path.join(dir, 'child'));
+        await execute('refresh');
+        let column: vscode.ViewColumn | undefined;
+        try {
+            for (const name of ['alpha', 'beta', 'child']) {
+                selectRow(name);
+                await execute('previewBeside');
+                assert.strictEqual(vscode.window.activeTextEditor, editor);
+                assert.strictEqual(current(), name);
+                const preview = vscode.window.visibleTextEditors.find(other =>
+                    other.viewColumn !== editor.viewColumn && other.document.uri.fsPath === path.join(dir, name));
+                assert.ok(preview, `Missing preview of ${name}`);
+                assert.strictEqual(preview.document.uri.scheme, name === 'child' ? 'dired' : 'file');
+                column = column ?? preview.viewColumn;
+                assert.strictEqual(preview.viewColumn, column);
+            }
+        } finally {
+            const preview = vscode.window.visibleTextEditors.find(other =>
+                other.viewColumn !== editor.viewColumn && path.dirname(other.document.uri.fsPath) === dir);
+            if (preview) {
+                await vscode.window.showTextDocument(preview.document, preview.viewColumn);
+                await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+            }
+            await vscode.window.showTextDocument(editor.document, editor.viewColumn);
+        }
+    });
+
+    test('Open beside focuses the file and keeps Dired visible', async () => {
+        selectRow('alpha');
+        await execute('openBeside');
+        const other = vscode.window.activeTextEditor;
+        assert.ok(other);
+        try {
+            assert.strictEqual(other.document.uri.fsPath, path.join(dir, 'alpha'));
+            assert.notStrictEqual(other.viewColumn, editor.viewColumn);
+            assert.ok(vscode.window.visibleTextEditors.includes(editor));
+        } finally {
+            await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+            await vscode.window.showTextDocument(editor.document, editor.viewColumn);
+        }
     });
 
     test('Returning from a child directory restores the cursor', async () => {
         const child = path.join(dir, 'child');
         await fs.mkdir(child);
         await command('refresh', / child$/m);
+        selectRow('alpha');
+        await execute('select');
         selectRow('child');
-        const line = editor.selection.active.line;
         await vscode.commands.executeCommand('extension.dired.enter');
         assert.strictEqual(provider.dirname, child);
+        await fs.mkdir(path.join(dir, 'before'));
+        assert.ok(!vscode.window.activeTextEditor?.document.getText().includes('* '));
         await vscode.commands.executeCommand('extension.dired.goUpDir');
         assert.strictEqual(provider.dirname, dir);
-        assert.strictEqual(vscode.window.activeTextEditor?.selection.active.line, line);
+        const active = vscode.window.activeTextEditor;
+        assert.ok(active);
+        editor = active;
+        assert.strictEqual(current(), 'child');
+        assert.deepStrictEqual(marked(), ['alpha']);
     });
 
     test('Navigation entries cannot be marked', async () => {

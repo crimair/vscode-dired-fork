@@ -140,7 +140,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionInternal {
                 const f = new FileItem(selectedPath, "", null, false, true); // Incomplete FileItem just to get URI.
                 const uri = f.uri;
                 if (uri) {
-                    provider.showFile(uri);
+                    await provider.showFile(uri);
                 }
             }
         } catch (err: unknown) {
@@ -308,6 +308,14 @@ export function activate(context: vscode.ExtensionContext): ExtensionInternal {
         }
     });
 
+    context.subscriptions.push(
+        vscode.commands.registerCommand('extension.dired.nextLine', () => provider.moveLine(1)),
+        vscode.commands.registerCommand('extension.dired.previousLine', () => provider.moveLine(-1)),
+        vscode.commands.registerCommand('extension.dired.invertMarks', () => provider.updateMarks('invert')),
+        vscode.commands.registerCommand('extension.dired.openBeside', () => provider.enter('beside')),
+        vscode.commands.registerCommand('extension.dired.previewBeside', () => provider.enter('preview'))
+    );
+
     const commandGoUpDir = vscode.commands.registerCommand("extension.dired.goUpDir", () => {
         return provider.goUpDir();
     });
@@ -315,13 +323,13 @@ export function activate(context: vscode.ExtensionContext): ExtensionInternal {
         return provider.reload();
     });
     const commandSelect = vscode.commands.registerCommand("extension.dired.select", () => {
-        provider.select();
+        return provider.updateMarks('select');
     });
     const commandUnselect = vscode.commands.registerCommand("extension.dired.unselect", () => {
-        provider.unselect();
+        return provider.updateMarks('unselect');
     });
     const commandUnselectAll = vscode.commands.registerCommand("extension.dired.unselectAll", () => {
-        provider.unselectAll();
+        return provider.updateMarks('clear');
     });    const commandClose = vscode.commands.registerCommand("extension.dired.close", () => {
         vscode.commands.executeCommand('workbench.action.closeActiveEditor');
     });    const commandPathLevelUp = vscode.commands.registerCommand("extension.dired.pathLevelUp", () => {

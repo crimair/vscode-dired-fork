@@ -9,3 +9,8 @@ tsconfig.json
 vsc-extension-quickstart.md
 
 .eslintrc.json
+.github/**
+.serena/**
+AGENTS.md
+_*/**
+*.vsix

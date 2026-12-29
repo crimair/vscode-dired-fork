@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.3] - 2026-12-29
+
+### Changed
+- Dired にフォーカスを残すプレビューのキーを `Ctrl+O` から `Ctrl+Enter` に変更。
+
+## [0.2.2] - 2026-12-29
+
+### Added
+- `Ctrl+O` で Dired にフォーカスを残したまま、隣のエディタグループでファイルやディレクトリをプレビュー。
+
+## [0.2.1] - 2026-12-29
+
+### Added
+- `t` でマークを反転、`n` / `p` で上下移動、`o` で隣のエディタグループに開く操作を追加。
+- 親ディレクトリへの移動に `Shift+6`（US配列の `^`）を追加。従来の `Shift+B` も利用可能。
+
+### Changed
+- 更新・ソート・ディレクトリ再訪時にファイル名を基準にカーソルとマークを復元。非表示・削除された項目のマークは解除。
+- ディレクトリの読み込み、パス補完、ファイル操作を非同期化。
+
+### Fixed
+- マークが1件でも操作対象として優先し、`.` と `..` への誤操作を防止。
+- マーク時の日時表示と、ファイルサイズが9桁以上の場合のファイル名の解析を修正。
+
 ## [0.1.7] - 2026-01-21
 
 ### Changed
