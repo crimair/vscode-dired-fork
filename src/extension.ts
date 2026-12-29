@@ -1,11 +1,14 @@
 'use strict';
 
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
 import * as vscode from 'vscode';
+
 import DiredProvider from './provider';
 import FileItem from './fileItem';
 
-import * as fs from 'fs';
-import * as path from 'path';
 import { autocompletedInputBox, getCurrentQuickPick, removePathLevel } from './autocompletedInputBox';
 
 export interface ExtensionInternal {
@@ -24,7 +27,6 @@ export function activate(context: vscode.ExtensionContext): ExtensionInternal {
     }
     // Read the new configuration settings
     const useQuickPickInput = configuration.get('useQuickPickInput', false);
-    const setInitialPathInInput = configuration.get('setInitialPathInInput', true); // Read the new setting
 
     const provider = new DiredProvider(fixed_window);
 
@@ -32,90 +34,55 @@ export function activate(context: vscode.ExtensionContext): ExtensionInternal {
         vscode.workspace.registerTextDocumentContentProvider(DiredProvider.scheme, provider),
     );
 
-    // Add completionType argument
-    function* pathCompletionFunc(filePathOrDirPath: string, completionType: 'all' | 'directory' | 'file' = 'all'): IterableIterator<vscode.QuickPickItem> {
-        let dirname: string;
-        const baseDir = provider.dirname || vscode.workspace.rootPath || require('os').homedir();
-        if (!baseDir) return;
-
-        if (!path.isAbsolute(filePathOrDirPath)) {
-            filePathOrDirPath = path.join(baseDir, filePathOrDirPath);
-        }
-
+    async function pathCompletionFunc(
+        input: string, type: 'all' | 'directory' = 'all'
+    ): Promise<vscode.QuickPickItem[]> {
+        const base = provider.dirname || vscode.workspace.rootPath || os.homedir();
+        const target = path.isAbsolute(input) ? input : path.join(base, input);
+        const items: vscode.QuickPickItem[] = [];
+        const files: vscode.QuickPickItem[] = [];
+        let dir = path.dirname(target);
         try {
-            let stat = fs.statSync(filePathOrDirPath);
-            if (stat.isDirectory()) {
-                dirname = filePathOrDirPath;
-                // Yield directory if type is 'all' or 'directory'
-                if (completionType === 'all' || completionType === 'directory') {
-                    yield {
-                        detail: "Target directory: " + path.basename(filePathOrDirPath) + "/",
-                        label: filePathOrDirPath,
-                        buttons: [ { iconPath: vscode.ThemeIcon.Folder } ]
-                    };
-                }
-            } else {
-                // Yield file only if type is 'all' or 'file'
-                if (completionType === 'all' || completionType === 'file') {
-                    yield {
-                        detail: "Target file: " + path.basename(filePathOrDirPath),
-                        label: filePathOrDirPath,
-                        buttons: [ { iconPath: vscode.ThemeIcon.File } ]
-                    };
-                }
-                dirname = path.dirname(filePathOrDirPath);
+            const directory = (await fs.promises.stat(target)).isDirectory();
+            if (directory) {
+                dir = target;
+            }
+            if (directory || type === 'all') {
+                items.push({
+                    label: target,
+                    detail: directory ? `Target directory: ${path.basename(target)}/` : `Target file: ${path.basename(target)}`,
+                    buttons: [{ iconPath: directory ? vscode.ThemeIcon.Folder : vscode.ThemeIcon.File }]
+                });
             }
         } catch {
-            // Yield "Create/Rename to" suggestion only if type is 'all' or 'file'
-            if (completionType === 'all' || completionType === 'file') {
-                yield {
-                    detail: "Create/Rename to: " + path.basename(filePathOrDirPath),
-                    label: filePathOrDirPath,
-                    buttons: [ { iconPath: vscode.ThemeIcon.File } ] // Keep as file icon for creation
-                };
+            if (type === 'all') {
+                items.push({ label: target, detail: `Create/Rename to: ${path.basename(target)}` });
             }
-            dirname = path.dirname(filePathOrDirPath);
-            try {
-                fs.accessSync(dirname, fs.constants.F_OK);
-            } catch {
-                return;
-            }
-        }        try {
-            const dirItems: vscode.QuickPickItem[] = [];
-            const fileItems: vscode.QuickPickItem[] = [];
-            
-            for (let name of fs.readdirSync(dirname)) {
-                const fullpath = path.join(dirname, name);
-                try {
-                    const stat = fs.statSync(fullpath); // Get stat to check type
-                    if (stat.isDirectory()) {
-                        // Add directory if type is 'all' or 'directory'
-                        if (completionType === 'all' || completionType === 'directory') {
-                            dirItems.push({
-                                label: fullpath, detail: "Open " + name + "/",
-                                buttons: [ { iconPath: vscode.ThemeIcon.Folder } ]
-                            });
-                        }
-                    } else {
-                        // Add file only if type is 'all' or 'file'
-                        if (completionType === 'all' || completionType === 'file') {
-                            fileItems.push({
-                                label: fullpath, detail: "Open " + name,
-                                buttons: [ { iconPath: vscode.ThemeIcon.File } ]
-                            });
-                        }
+        }
+        try {
+            const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+            for (const entry of entries) {
+                const label = path.join(dir, entry.name);
+                let directory = entry.isDirectory();
+                if (entry.isSymbolicLink()) {
+                    try {
+                        directory = (await fs.promises.stat(label)).isDirectory();
+                    } catch {
+                        continue;
                     }
-                } catch (statErr) {
-                    // Ignore files we can't stat
+                }
+                if (directory || type === 'all') {
+                    const list = directory ? items : files;
+                    list.push({
+                        label, detail: `Open ${entry.name}${directory ? '/' : ''}`,
+                        buttons: [{ iconPath: directory ? vscode.ThemeIcon.Folder : vscode.ThemeIcon.File }]
+                    });
                 }
             }
-            
-            // Yield directories first, then files
-            for (const item of dirItems) yield item;
-            for (const item of fileItems) yield item;
-        } catch (readDirErr) {
-            // Ignore errors reading directory
+        } catch {
+            // A partially typed directory may not exist yet.
         }
+        return items.concat(files);
     }
 
     const commandOpen = vscode.commands.registerCommand("extension.dired.open", async () => { // Make the command async
@@ -130,12 +97,12 @@ export function activate(context: vscode.ExtensionContext): ExtensionInternal {
             }
         }
         if (!initialDir) {
-            initialDir = require('os').homedir();
+            initialDir = os.homedir();
         }
 
         if (!ask_dir) {
             if (initialDir) {
-                provider.openDir(initialDir);
+                await provider.openDir(initialDir);
             }
             return; // Exit if not asking for directory
         }
@@ -150,8 +117,6 @@ export function activate(context: vscode.ExtensionContext): ExtensionInternal {
                     self.title = "Open Directory or File";
                     self.value = initialDir || '';
                     self.placeholder = "Enter path to open";
-                    // Trigger initial completion
-                    self.items = Array.from(pathCompletionFunc(self.value, 'all'));
                 },
             });
         } else {
@@ -168,9 +133,9 @@ export function activate(context: vscode.ExtensionContext): ExtensionInternal {
         }
 
         try {
-            const stat = fs.statSync(selectedPath);
+            const stat = await fs.promises.stat(selectedPath);
             if (stat.isDirectory()) {
-                provider.openDir(selectedPath);
+                await provider.openDir(selectedPath);
             } else if (stat.isFile()) {
                 const f = new FileItem(selectedPath, "", null, false, true); // Incomplete FileItem just to get URI.
                 const uri = f.uri;
@@ -178,24 +143,24 @@ export function activate(context: vscode.ExtensionContext): ExtensionInternal {
                     provider.showFile(uri);
                 }
             }
-        } catch (err: any) {
-            vscode.window.showErrorMessage(`Error accessing path ${selectedPath}: ${err.message}`);
+        } catch (err: unknown) {
+            vscode.window.showErrorMessage(`Error accessing path ${selectedPath}: ${err instanceof Error ? err.message : String(err)}`);
         }
     });
 
     const commandEnter = vscode.commands.registerCommand("extension.dired.enter", () => {
-        provider.enter();
+        return provider.enter();
     });
     const commandToggleDotFiles = vscode.commands.registerCommand("extension.dired.toggleDotFiles", () => {
-        provider.toggleDotFiles();
+        return provider.toggleDotFiles();
     });
 
     const commandToggleSort = vscode.commands.registerCommand("extension.dired.toggleSort", () => {
-        provider.toggleSort();
+        return provider.toggleSort();
     });
 
     const commandCreateDir = vscode.commands.registerCommand("extension.dired.createDir", async () => {
-        let dirName = await vscode.window.showInputBox({ prompt: "Directory name" });
+        const dirName = await vscode.window.showInputBox({ prompt: "Directory name" });
         if (!dirName) {
             return;
         }
@@ -203,7 +168,10 @@ export function activate(context: vscode.ExtensionContext): ExtensionInternal {
     });
 
     const commandRename = vscode.commands.registerCommand("extension.dired.rename", async () => {
-        const selectedItems = provider.getSelectedItems();
+        const selectedItems = provider.getOperationItems();
+        if (!selectedItems.length) {
+            return;
+        }
         const configuration = vscode.workspace.getConfiguration('dired');
         const useQuickPickInput = configuration.get('useQuickPickInput', false);
         const setInitialPathInInput = configuration.get('setInitialPathInInput', true);
@@ -221,7 +189,6 @@ export function activate(context: vscode.ExtensionContext): ExtensionInternal {
                         self.title = `Move ${selectedItems.length} items to Directory`;
                         self.value = initialDirValue;
                         self.placeholder = "Enter target directory path";
-                        self.items = Array.from(pathCompletionFunc(self.value, 'directory'));
                     }
                 });
             } else {
@@ -233,14 +200,14 @@ export function activate(context: vscode.ExtensionContext): ExtensionInternal {
 
             if (targetDir) {
                 // Call a new provider method for moving multiple items (to be implemented)
-                provider.moveMultiple(targetDir, selectedItems);
+                await provider.transfer('move', targetDir, selectedItems);
             }
         } else {
             // Single item (or cursor position): Original rename/move behavior
             let newName: string | undefined;
-            const currentPath = provider.getPathUnderCursor();
+            const currentPath = selectedItems[0].path;
             // Determine initial value based on the setting
-            const initialValue = setInitialPathInInput ? (currentPath || provider.dirname || '') : '';
+            const initialValue = setInitialPathInInput ? currentPath : '';
 
             if (useQuickPickInput) {
                 newName = await autocompletedInputBox({
@@ -250,24 +217,26 @@ export function activate(context: vscode.ExtensionContext): ExtensionInternal {
                         self.title = "Rename/Move";
                         self.value = initialValue; // Use determined initial value
                         self.placeholder = "Enter new name or path";
-                        self.items = Array.from(pathCompletionFunc(self.value, 'all'));
                     }
                 });
             } else {
                 newName = await vscode.window.showInputBox({
                     value: initialValue, // Use determined initial value
-                    prompt: "Enter new name or path for the item under cursor"
+                    prompt: "Enter new name or path for the selected item"
                 });
             }
 
             if (newName) {
-                provider.rename(newName);
+                await provider.transfer('move', newName, selectedItems);
             }
         }
     });
 
     const commandCopy = vscode.commands.registerCommand("extension.dired.copy", async () => {
-        const selectedItems = provider.getSelectedItems();
+        const selectedItems = provider.getOperationItems();
+        if (!selectedItems.length) {
+            return;
+        }
         const useQuickPickInput = configuration.get('useQuickPickInput', false);
         const setInitialPathInInput = configuration.get('setInitialPathInInput', true);
 
@@ -284,7 +253,6 @@ export function activate(context: vscode.ExtensionContext): ExtensionInternal {
                         self.title = `Copy ${selectedItems.length} items to Directory`;
                         self.value = initialDirValue;
                         self.placeholder = "Enter target directory path";
-                        self.items = Array.from(pathCompletionFunc(self.value, 'directory'));
                     }
                 });
             } else {
@@ -295,13 +263,13 @@ export function activate(context: vscode.ExtensionContext): ExtensionInternal {
             }
 
             if (targetDir) {
-                provider.copyMultiple(targetDir, selectedItems);
+                await provider.transfer('copy', targetDir, selectedItems);
             }
         } else {
             // Single item (or cursor position): Original copy behavior
             let newName: string | undefined;
-            const currentPath = provider.getPathUnderCursor();
-            const initialValue = setInitialPathInInput ? (currentPath || provider.dirname || '') : '';
+            const currentPath = selectedItems[0].path;
+            const initialValue = setInitialPathInInput ? currentPath : '';
 
             if (useQuickPickInput) {
                 newName = await autocompletedInputBox({
@@ -311,47 +279,40 @@ export function activate(context: vscode.ExtensionContext): ExtensionInternal {
                         self.title = "Copy";
                         self.value = initialValue;
                         self.placeholder = "Enter destination name or path";
-                        self.items = Array.from(pathCompletionFunc(self.value, 'all'));
                     }
                 });
             } else {
                 newName = await vscode.window.showInputBox({
                     value: initialValue,
-                    prompt: "Enter destination name or path for the item under cursor"
+                    prompt: "Enter destination name or path for the selected item"
                 });
             }
 
             if (newName) {
-                provider.copy(newName);
+                await provider.transfer('copy', newName, selectedItems);
             }
         }
     });
 
-    const commandDelete = vscode.commands.registerCommand("extension.dired.delete", async () => { // Make async for potential multiple deletions
-        const selectedItems = provider.getSelectedItems();
-
-        if (selectedItems.length > 1) {
-            // Multiple items selected
-            const confirmation = await vscode.window.showInformationMessage(`Delete ${selectedItems.length} selected items?`, { modal: true }, "Yes", "No");
-            if (confirmation === "Yes") {
-                await provider.deleteMultiple(selectedItems); // Call the new method
-            }
-        } else {
-            // Single item or no selection (delete item under cursor)
-            const fileToDelete = provider.getPathUnderCursor(); // Get path for confirmation message
-            const baseName = fileToDelete ? path.basename(fileToDelete) : "this item";
-            const confirmation = await vscode.window.showInformationMessage(`Delete ${baseName}?`, { modal: true }, "Yes", "No");
-            if (confirmation === "Yes") {
-                provider.delete(); // Use existing single delete method
-            }
+    const commandDelete = vscode.commands.registerCommand('extension.dired.delete', async () => {
+        const items = provider.getOperationItems();
+        if (!items.length) {
+            return;
+        }
+        const target = items.length === 1 ? items[0].fileName : `${items.length} selected items`;
+        const confirmation = await vscode.window.showInformationMessage(
+            `Delete ${target}?`, { modal: true }, 'Yes', 'No'
+        );
+        if (confirmation === 'Yes') {
+            await provider.deleteItems(items);
         }
     });
 
     const commandGoUpDir = vscode.commands.registerCommand("extension.dired.goUpDir", () => {
-        provider.goUpDir();
+        return provider.goUpDir();
     });
     const commandRefresh = vscode.commands.registerCommand("extension.dired.refresh", () => {
-        provider.reload();
+        return provider.reload();
     });
     const commandSelect = vscode.commands.registerCommand("extension.dired.select", () => {
         provider.select();
@@ -380,13 +341,11 @@ export function activate(context: vscode.ExtensionContext): ExtensionInternal {
         function processSelf(self: vscode.QuickPick<vscode.QuickPickItem>) {
             self.placeholder = "Create File or Open Path" // Adjusted placeholder
         }
-        let fileName = await autocompletedInputBox(
+        const fileName = await autocompletedInputBox(
             {
                 completion: completionForCreate,
                 withSelf: (self) => {
                     processSelf(self);
-                    // Trigger initial completion
-                    self.items = Array.from(completionForCreate(self.value));
                 }
             });
 
@@ -396,7 +355,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionInternal {
             let isDirectory = false;
 
             try {
-                let stat = await fs.promises.stat(fileName);
+                const stat = await fs.promises.stat(fileName);
                 if (stat.isDirectory())
                     isDirectory = true;
             }
@@ -406,7 +365,7 @@ export function activate(context: vscode.ExtensionContext): ExtensionInternal {
             }
 
             if (isDirectory) {
-                provider.openDir(fileName)
+                await provider.openDir(fileName);
             } else {
                 await provider.createFile(fileName)
             }

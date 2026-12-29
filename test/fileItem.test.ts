@@ -62,3 +62,17 @@ suite('FileItem parseLine ↔ line Round-Trip Tests', () => {
         assert.strictEqual(item.line(), expect);
     });
 });
+
+suite('Variable-width Dired entries', () => {
+    for (const size of [99999999, 100000000, 123456789012]) {
+        for (const timestamp of ['14:30', ' 1999']) {
+            test(`Preserves ${size} bytes, ${timestamp} and filename whitespace`, () => {
+                const line = `  -rw-r--r-- user     group    ${size} 12 15 ${timestamp}   a b `;
+                const item = FileItem.parseLine('/tmp', line);
+                assert.strictEqual(item.fileName, '  a b ');
+                item.select(true);
+                assert.strictEqual(item.line(), '*' + line.slice(1));
+            });
+        }
+    }
+});

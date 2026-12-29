@@ -46,6 +46,25 @@ Default keybindings (when the dired buffer is focused):
 - `q`: Close the dired buffer.
 - `ctrl+h`: Remove one path level in Quick Pick input (only active when using path completion).
 
+## Running tests
+
+Use Node.js 22 or 24 and run the following from the repository root.
+
+```sh
+npm ci
+npm test
+```
+
+The test command compiles TypeScript, runs ESLint, then launches a separate VS Code
+extension host for the Mocha suites. Tests create temporary directories and remove
+them after each case. File operations call the provider directly, so no interactive
+confirmation is required.
+
+Set `VSCODE_EXECUTABLE_PATH` to the VS Code application executable to use a particular
+installation. On Linux the runner also checks `/usr/share/code/code`. Otherwise
+`@vscode/test-electron` downloads VS Code on first use. On headless Linux with Xvfb
+installed, run `xvfb-run -a npm test`.
+
 ## LICENSE
 
 Apache-2.0

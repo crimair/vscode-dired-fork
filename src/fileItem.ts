@@ -1,13 +1,14 @@
 'use strict';
 
-import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as path from 'path';
+import { pathToFileURL } from 'url';
 
-var Mode = require('stat-mode');
+import createMode = require('stat-mode');
+import * as vscode from 'vscode';
+
 import DiredProvider from './provider';
 import { IDResolver } from './idResolver';
-import { URL, pathToFileURL } from 'url';
 
 export enum SortOrder {
     Alphabetical,
@@ -38,7 +39,7 @@ export default class FileItem {
     static _resolver = new IDResolver();
 
     public static create(dir: string, filename: string, stats: fs.Stats) {
-        const mode = new Mode(stats);
+        const mode = createMode(stats);
         return new FileItem(
             dir,
             filename,
@@ -80,61 +81,36 @@ export default class FileItem {
         const day = this.pad(this._day, 2, "0");
         const hour = this.pad(this._hour, 2, "0");
         const min = this.pad(this._min, 2, "0");
-        let se = " ";
-        if (this._selected) {
-            se = "*";
-        }
-        const currentYear = (new Date()).getFullYear();
-if (this._year !== currentYear) {
-    return `${se} ${this._modeStr} ${u} ${g} ${size} ${month} ${day} ${' ' + this._year} ${this._filename}`;
-} else {
-    return `${se} ${this._modeStr} ${u} ${g} ${size} ${month} ${day} ${hour}:${min} ${this._filename}`;
-}
+        const mark = this._selected ? '*' : ' ';
+        const timestamp = this._year === new Date().getFullYear() ? `${hour}:${min}` : ` ${this._year}`;
+        return `${mark} ${this._modeStr} ${u} ${g} ${size} ${month} ${day} ${timestamp} ${this._filename}`;
+    }
+
+    get isNavigationEntry(): boolean {
+        return this.fileName === '.' || this.fileName === '..';
     }
 
     public static parseLine(dir: string, line: string): FileItem {
-        if (line.length < 52) {
-            throw new Error("Line is too short to parse as a FileItem");
+        // Size has a minimum width of eight. Consume exactly one separator before the filename.
+        const fields = /^([ *]) (.{10}) (.{8}) (.{8}) +(\d+) (\d{2}) (\d{2}) (?:(\d{2}):(\d{2})| (-?\d+)) (.+)$/.exec(line);
+        if (!fields) {
+            throw new Error(`Invalid Dired entry: ${line}`);
         }
-        const filename = line.substring(52);
-        const username = line.substring(13, 13 + 8).trim();
-        const groupname = line.substring(22, 22 + 8).trim();
-        const sizeStr = line.substring(31, 31 + 8).trim();
-        const size = parseInt(sizeStr);
-        const monthStr = line.substring(40, 40 + 2);
-        const month = parseInt(monthStr);
-        const dayStr = line.substring(43, 43 + 2);
-        const day = parseInt(dayStr);
-        const modeStr = line.substring(2, 2 + 10);
-        const isDirectory = (modeStr.substring(0, 1) === "d");
-        const isFile = (modeStr.substring(0, 1) === "-");
-        const isSelected = (line.substring(0, 1) === "*");
-
-        let hour = 0;
-        let min = 0;
-        let year: number;
-
-        if (line.length > 48 && line[48] === ':') {
-            // 時刻表示フォーマット（現在年のファイル）: "HH:MM" at pos 46–50
-            const hourStr = line.substring(46, 48);
-            const minStr = line.substring(49, 51);
-            hour = parseInt(hourStr);
-            min = parseInt(minStr);
-            year = new Date().getFullYear();
-        } else {
-            // 年表示フォーマット（過去年のファイル）: " YYYY" at pos 46–50
-            // Note: substring(46, 51) may include a leading space (e.g. " 2023"),
-            // but parseInt ignores leading whitespace, so trim() + parseInt is safe.
-            const yearStr = line.substring(46, 51).trim();
-            year = parseInt(yearStr);
-            if (isNaN(year)) {
-                year = new Date().getFullYear(); // フォールバック
-            }
+        const [, mark, modeStr, user, group, bytes, mm, dd, hh, minutes, yyyy, filename] = fields;
+        if (path.basename(filename) !== filename) {
+            throw new Error(`Invalid filename: ${filename}`);
         }
-
-        if (isNaN(size) || isNaN(month) || isNaN(day) || isNaN(hour) || isNaN(min) || isNaN(year)) {
-            throw new Error(`Failed to parse numeric values from line: ${line}`);
-        }
+        const username = user.trim();
+        const groupname = group.trim();
+        const size = Number(bytes);
+        const month = Number(mm);
+        const day = Number(dd);
+        const hour = Number(hh || 0);
+        const min = Number(minutes || 0);
+        const year = yyyy === undefined ? new Date().getFullYear() : Number(yyyy);
+        const isDirectory = modeStr[0] === 'd';
+        const isFile = modeStr[0] === '-';
+        const isSelected = mark === '*';
 
         return new FileItem(
             dir,
@@ -166,7 +142,7 @@ if (this._year !== currentYear) {
     }
 
     pad(num:number, size:number, p: string): string {
-        var s = num+"";
+        let s = num+"";
         while (s.length < size) s = p + s;
         return s;
     }

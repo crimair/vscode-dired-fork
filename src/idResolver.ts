@@ -1,80 +1,48 @@
-'use strict';
-
-import * as vscode from 'vscode';
-import * as fs from 'fs';
-import * as readline from 'readline';
-import * as path from 'path'
+import { promises as fs } from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 
 export class IDResolver {
-    private _user_cache = new Map<Number, string>();
-    private _group_cache = new Map<Number, string>();
+    private readonly users = new Map<number, string>();
+    private readonly groups = new Map<number, string>();
+    readonly ready = Promise.all([this.load('user', this.users), this.load('group', this.groups)]);
 
-    constructor() {
-        this.create(true);
-        this.create(false);
-    }
-    username(uid: Number):string | undefined{
-        return this._user_cache.get(uid);
-    }
-    groupname(uid: Number):string | undefined{
-        return this._group_cache.get(uid);
+    username(uid: number): string | undefined {
+        return this.users.get(uid);
     }
 
-    private create(user: boolean){
-        const home = require('os').homedir();
-        const cache_file = user ? '.vscode-dired-user-cache' : '.vscode-dired-group-cache';
-        const cache_path = path.join(home, cache_file);
+    groupname(gid: number): string | undefined {
+        return this.groups.get(gid);
+    }
 
-        // Linux: キャッシュファイルが空なら /etc/passwd, /etc/group から初期化
-        if (process.platform === 'linux') {
-            if (!fs.existsSync(cache_path) || fs.statSync(cache_path).size === 0) {
-                let lines: string[] = [];
-                if (user) {
-                    // /etc/passwd: name:x:uid:...
-                    const passwd = fs.readFileSync('/etc/passwd', 'utf8').split('\n');
-                    for (const line of passwd) {
-                        const parts = line.split(':');
-                        if (parts.length > 2) {
-                            lines.push(`${parts[0]}:x:${parts[2]}`);
-                        }
-                    }
-                } else {
-                    // /etc/group: name:x:gid:...
-                    const group = fs.readFileSync('/etc/group', 'utf8').split('\n');
-                    for (const line of group) {
-                        const parts = line.split(':');
-                        if (parts.length > 2) {
-                            lines.push(`${parts[0]}:x:${parts[2]}`);
-                        }
-                    }
+    private async load(kind: 'user' | 'group', cache: Map<number, string>): Promise<void> {
+        const filename = path.join(os.homedir(), `.vscode-dired-${kind}-cache`);
+        try {
+            let contents = await fs.readFile(filename, 'utf8').catch((err: NodeJS.ErrnoException) => {
+                if (err.code !== 'ENOENT') {
+                    throw err;
                 }
-                fs.writeFileSync(cache_path, lines.join('\n'), 'utf8');
+                return '';
+            });
+            const initialize = !contents;
+            if (initialize && process.platform === 'linux') {
+                const source = kind === 'user' ? '/etc/passwd' : '/etc/group';
+                const lines = (await fs.readFile(source, 'utf8')).split('\n');
+                contents = lines.map(line => line.split(':', 3))
+                    .filter(parts => parts.length === 3)
+                    .map(([name, , id]) => `${name}:x:${id}`).join('\n');
             }
-        } else {
-            // Windows/Mac: キャッシュファイルがなければ空ファイル作成
-            if (!fs.existsSync(cache_path)) {
-                fs.writeFileSync(cache_path, '');
+            for (const line of contents.split(/\r?\n/)) {
+                const [name, , id] = line.split(':', 3);
+                if (name && id) {
+                    cache.set(Number(id), name);
+                }
             }
+            if (initialize) {
+                await fs.writeFile(filename, contents, 'utf8');
+            }
+        } catch (err: unknown) {
+            console.warn(`Could not load ${kind} cache`, err);
         }
-
-        // キャッシュファイル読み込み
-        const rl = readline.createInterface({
-            input: fs.createReadStream(cache_path),
-        });
-        rl.on('line', (line:string) => {
-            const l = line.split(":", 3);
-            const name = l[0];
-            const uid = parseInt(l[2], 10);
-            if (user) {
-                this._user_cache.set(uid, name);
-            } else {
-                this._group_cache.set(uid, name);
-            }
-        });
-    }
-
-    createOnMac(){
-        // dscl . -list /Users UniqueID
-        // dscl . -list /Groups gid
     }
 }

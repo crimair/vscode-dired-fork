@@ -14,7 +14,7 @@ export function removePathLevel(path: string): string {
     }
     
     // Remove trailing '/' before processing
-    let trimmedPath = path.endsWith('/') ? path.slice(0, -1) : path;
+    const trimmedPath = path.endsWith('/') ? path.slice(0, -1) : path;
     
     if (trimmedPath === '') {
         return ''; // Return empty string if already empty
@@ -46,10 +46,10 @@ export function defaultFinishCondition(self: vscode.QuickPick<vscode.QuickPickIt
     }
 }
 
-export async function autocompletedInputBox<T>(
+export async function autocompletedInputBox(
     arg: {
-        completion: (userinput: string) => Iterable<vscode.QuickPickItem>,
-        withSelf?: undefined | ((self: vscode.QuickPick<vscode.QuickPickItem>) => any),
+        completion: (userinput: string) => Promise<vscode.QuickPickItem[]>,
+        withSelf?: undefined | ((self: vscode.QuickPick<vscode.QuickPickItem>) => void),
         stopWhen?: undefined | ((self: vscode.QuickPick<vscode.QuickPickItem>) => boolean)
     }) {
     const completionFunc = arg.completion;
@@ -67,19 +67,35 @@ export async function autocompletedInputBox<T>(
     currentActiveQuickPick = quickPick;
     vscode.commands.executeCommand('setContext', 'autocompletedInputBox.active', true);
     
-    let disposables: vscode.Disposable[] = [];
+    const disposables: vscode.Disposable[] = [];
     let result: string | undefined = undefined; // Initialize result to undefined
     let accepted = false; // Flag to track if accepted via Enter
 
     if (processSelf !== undefined)
         processSelf(quickPick);
 
-    let makeTask = () => new Promise<string | undefined>(resolve => { // Return type includes undefined
+    let request = 0;
+    async function refresh(value: string): Promise<void> {
+        const id = ++request;
+        quickPick.busy = true;
+        quickPick.items = [];
+        try {
+            const items = await completionFunc(value);
+            if (id === request) {
+                quickPick.items = items;
+            }
+        } catch (err: unknown) {
+            console.warn('Path completion failed', err);
+        } finally {
+            if (id === request) {
+                quickPick.busy = false;
+            }
+        }
+    }
+
+    const makeTask = () => new Promise<string | undefined>(resolve => {
         disposables.push(
-            quickPick.onDidChangeValue(directoryOrFile => {
-                quickPick.items = Array.from(completionFunc(quickPick.value))
-                return 0;
-            }),
+            quickPick.onDidChangeValue(refresh),
             quickPick.onDidAccept(() => {
                 if (finishCondition(quickPick)) {
                     result = quickPick.value;
@@ -93,6 +109,7 @@ export async function autocompletedInputBox<T>(
                 currentActiveQuickPick = null;
                 vscode.commands.executeCommand('setContext', 'autocompletedInputBox.active', false);
                 
+                request++;
                 quickPick.dispose();
                 if (accepted) {
                     resolve(result); // Resolve with the accepted value
@@ -102,6 +119,7 @@ export async function autocompletedInputBox<T>(
             })
         );
         quickPick.show();
+        void refresh(quickPick.value);
     });
 
     try {
